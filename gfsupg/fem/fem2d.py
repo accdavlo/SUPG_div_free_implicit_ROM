@@ -473,6 +473,11 @@ class Scipy2DFEM:
                 # Inverse of the reduced lumped mass (V^T L V)^{-1}, not the projection V^T L^{-1} V:
                 # the latter makes the DeC iterations inconsistent with the FOM ones
                 self.operator_MOR[var][var]["inv_lump"] = np.linalg.inv(self.operator_MOR[var][var]["lump_mass"])
+            # Lumped-mass projection between the two velocity bases, (U^T L U)^{-1} U^T L V:
+            # maps the reduced coefficients of v (basis V) to the basis U, and vice versa.
+            # Used by the Coriolis source of the explicit DeC (define_sources_MOR).
+            self.operator_MOR["u"]["v"]["proj"] = self.operator_MOR["u"]["u"]["inv_lump"] @ self.operator_MOR["u"]["v"]["lump_mass"]
+            self.operator_MOR["v"]["u"]["proj"] = self.operator_MOR["v"]["v"]["inv_lump"] @ self.operator_MOR["v"]["u"]["lump_mass"]
         elif ROM.variable_split == "uv,p":
             # We look at the SUPG operators I need
             zero = sp.csr_matrix((self.n_dof_tot, self.n_dof_tot))

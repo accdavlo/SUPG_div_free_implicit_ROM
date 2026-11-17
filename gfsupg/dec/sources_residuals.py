@@ -28,12 +28,15 @@ def define_sources_MOR(op, all_sources, q_prev, sub_sources, theta_m, cor, corio
 
     Signs follow the convention used in `DeC_one_step`, where the assembled
     source terms are moved to the left-hand side of the residual equations.
+    The Coriolis term couples u and v, which live in different reduced bases:
+    after the time summation, the other velocity is projected onto the basis
+    of the equation with op["u"]["v"]["proj"] (resp. op["v"]["u"]["proj"]).
     """
 
-    all_sources["u"][:] = -cor* (theta_m @ q_prev["v"]) \
+    all_sources["u"][:] = -cor* (op["u"]["v"]["proj"] @ (theta_m @ q_prev["v"])) \
         + fric* (theta_m @ q_prev["u"]) \
         - theta_m@sub_sources["u"]
-    all_sources["v"][:] = cor* (theta_m @ q_prev["u"])\
+    all_sources["v"][:] = cor* (op["v"]["u"]["proj"] @ (theta_m @ q_prev["u"]))\
         + fric* (theta_m @ q_prev["v"])\
         - theta_m@sub_sources["v"]
     all_sources["p"][:] = - theta_m@sub_sources["p"]
