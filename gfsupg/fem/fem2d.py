@@ -564,6 +564,86 @@ class Scipy2DFEM:
             self.operator_MOR["p"]["p"]["inv_lump"] = np.linalg.inv(self.operator_MOR["p"]["p"]["lump_mass"])
             self.operator_MOR["uv"]["uv"]["inv_lump"] = np.linalg.inv(self.operator_MOR["uv"]["uv"]["lump_mass"])
 
+        # Non-uniform Coriolis: offline matrices of the affine decomposition, combined for the current parameters
+        self.build_coriolis_matrices_MOR(ROM)
+
+    def coriolis_matrix_names_MOR(self, ROM):
+        """Reduced operators with the non-uniform Coriolis coefficient: {(var, var_bis): names}.
+
+        u,v,p: "proj" for the explicit DeC (define_sources_MOR); the others are the exact cross
+        operators of the implicit source matrix (ImplicitEuler.define_matrix_sources_implicit_MOR),
+        with and without GF.  uv,p: "perp", for both.
+        """
+        if ROM.variable_split == "u,v,p":
+            return {("u", "v"): ("proj", "mass", "mass_tilde_x"),
+                    ("v", "u"): ("proj", "mass", "mass_tilde_y"),
+                    ("p", "u"): ("DyI", "DyI_tilde"),
+                    ("p", "v"): ("DxI", "DxI_tilde")}
+        elif ROM.variable_split == "uv,p":
+            return {("uv", "uv"): ("perp",)}
+        raise NotImplementedError(f"Variable split {ROM.variable_split} not implemented")
+
+    def coriolis_matrices_MOR(self, ROM, c_nodal):
+        """Reduced matrices of the Coriolis term c(x) v^perp for the nodal coefficient ``c_nodal``.
+
+        In the FOM, c(x) multiplies the other velocity component at the nodes (Hadamard product).
+        The reduced matrices extend the constant-coefficient ones, to which they reduce for c = 1:
+        - "proj" (u,v,p): (U^T L U)^{-1} U^T L diag(c) V, and the same with u and v swapped;
+        - "perp" (uv,p): (B^T B)^{-1} B^T diag(c, c) R B, with R [u; v] = [v; -u],
+          i.e. (B^T B)^{-1} sum_k phi_i(x_k) c(x_k) (R phi_j)(x_k);
+        - operator X (u,v,p, implicit): V_a^T X diag(c) V_b.
+        Returns {(var, var_bis, name + "_cnu"): matrix}.  Cost O(n_dof n_rb^2): offline only.
+        """
+        basis = ROM.basis
+        matrices = dict()
+        for (var, var_bis), names in self.coriolis_matrix_names_MOR(ROM).items():
+            # uv: the basis stacks the two components, c multiplies both
+            c_rows = np.tile(c_nodal, basis[var_bis].shape[0] // self.n_dof_tot)
+            c_basis = c_rows[:, None] * basis[var_bis]
+            for name in names:
+                if name == "proj":
+                    # The lumped mass gives the weights of the lumped-mass projection
+                    matrix = self.operator_MOR[var][var]["inv_lump"] @ \
+                        (basis[var].T @ (self.operator["lump_mass"] @ c_basis))
+                elif name == "perp":
+                    # Euclidean projection of the rotated basis
+                    n = self.n_dof_tot
+                    rotated = np.vstack([c_basis[n:, :], -c_basis[:n, :]])
+                    matrix = np.linalg.solve(basis[var].T @ basis[var], basis[var].T @ rotated)
+                else:
+                    matrix = basis[var].T @ (self.operator[name] @ c_basis)
+                matrices[(var, var_bis, name + "_cnu")] = matrix
+        return matrices
+
+    def build_coriolis_matrices_MOR(self, ROM):
+        """Offline part of the affine decomposition c(x; mu) = sum_q theta_q(mu) c_q(x)
+        (problem.set_coriolis_non_uniform): the matrices of each c_q, stored in
+        operator_MOR[var][var_bis][name + "_cnu_terms"] (lists over q), then the matrices for
+        the current parameters (update_coriolis_matrices_MOR)."""
+        terms = ROM.problem.coriolis_affine_terms()
+        per_term = [self.coriolis_matrices_MOR(ROM, self.evaluate_function(c_q)) for _, c_q in terms]
+        for (var, var_bis), names in self.coriolis_matrix_names_MOR(ROM).items():
+            for name in names:
+                key = (var, var_bis, name + "_cnu")
+                self.operator_MOR[var][var_bis][name + "_cnu_terms"] = [matrices[key] for matrices in per_term]
+        self.update_coriolis_matrices_MOR(ROM)
+
+    def update_coriolis_matrices_MOR(self, ROM):
+        """Online part: operator_MOR[var][var_bis][name + "_cnu"] = sum_q theta_q(mu) M_q for the current
+        parameters of the problem.  Cost O(Q n_rb^2), independent of n_dof."""
+        thetas = [theta_q() for theta_q, _ in ROM.problem.coriolis_affine_terms()]
+        for (var, var_bis), names in self.coriolis_matrix_names_MOR(ROM).items():
+            ops = self.operator_MOR[var][var_bis]
+            for name in names:
+                terms = ops[name + "_cnu_terms"]
+                if len(terms) != len(thetas):
+                    raise RuntimeError("The affine decomposition of the non-uniform Coriolis coefficient changed "
+                                       "after the offline assembly: rebuild the reduced matrices")
+                combined = np.zeros((self.n_dof_rb[var], self.n_dof_rb[var_bis]))
+                for theta_q, matrix in zip(thetas, terms):
+                    combined += theta_q * matrix
+                ops[name + "_cnu"] = combined
+
     def evaluate_function(self, funct):
         vfunc = np.vectorize(funct)
 

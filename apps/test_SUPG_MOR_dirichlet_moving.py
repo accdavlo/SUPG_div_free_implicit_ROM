@@ -15,11 +15,10 @@ source at the saved times is appended to the snapshots.  Its values on the const
 are negligible since the Gaussian is far from the boundary, are set to zero, so that the reduced
 basis still vanishes there.
 
-Open point: the explicit reduced solver (solve_MOR) currently sets the source to zero, so that the ROM
-misses the forcing that sustains the transport.  With the present code the error w.r.t. the FOM is
-therefore O(1) for every number of modes, while the Dirichlet checks below still pass: only the
-comparison with the FOM reveals the problem.  With the source restored the error decreases with the
-POD tolerance (see the report, section "A moving structure").
+The source is time dependent (problem.source_time_dependent = True), so the explicit reduced solver
+(solve_MOR) evaluates and projects it at every DeC sub-node; only sources constant in time are included
+once in the affine (lifting) residual.  (Before, solve_MOR set the source to zero, and the error w.r.t.
+the FOM was O(1) for every number of modes; see the report, section "A moving structure".)
 
 1. Complete basis (regression): the reduced basis vanishes on the boundary and the reconstructed
    solution satisfies the Dirichlet data at all saved times.

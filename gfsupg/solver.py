@@ -288,31 +288,54 @@ class DeCSpaceTimeSUPGSolver:
                                         self.problem.perturbation[var])
 
 
-    def set_dirichlet_lifting_residual_MOR(self, ROM, alpha, coriolis_not_uniform):
-        """Project the static Dirichlet lifting residual onto the ROM space.
+    def set_dirichlet_lifting_residual_MOR(self, ROM, alpha):
+        """Project the affine part of the residual (static lifting and constant source) onto the ROM space.
 
         The constrained ROM evolves the homogeneous component ``V q_rb`` and
-        reconstructs the physical state as ``q_D + V q_rb``.  Since the
-        acoustic operator is linear, the residual of the static lifting q_D
-        is an affine contribution that must be added to every DeC substep.
+        reconstructs the physical state as ``q_D + V q_rb`` (q_D = 0 without
+        Dirichlet conditions).  Since the acoustic operator is linear, the
+        residual of the static lifting q_D, including the variable-dependent
+        sources (Coriolis, friction) applied to q_D, is an affine contribution
+        that must be added to every DeC substep.  The variable-dependent sources
+        applied to ``V q_rb`` are in ``define_sources_MOR*``.
+        An external source constant in time (``problem.source_time_dependent``
+        False) is included here as well, so that its contribution is the exact
+        projection V^T (B s); a time-dependent external source is evaluated and
+        projected at every DeC sub-node in ``solve_MOR`` instead.
+        q_D is a FOM state (the initial state, not affine in the parameters), so this is computed
+        online with the FOM operators, once per solve.
         """
         ROM.lifting_residual = {
             var: np.zeros((self.DeC.n_subNodes, self.FEM2D.n_dof_rb[var]))
             for var in ROM.vars
         }
-        if not ROM.has_dirichlet:
+        constant_source = self.problem.source is not None and not self.problem.source_time_dependent
+        if not ROM.has_dirichlet and not constant_source:
             return
 
-        if ROM.dirichlet_lifting is None:
+        if ROM.has_dirichlet and ROM.dirichlet_lifting is None:
             raise RuntimeError("Dirichlet lifting has not been initialized")
         if self.stab != "SUPG":
-            raise NotImplementedError("Dirichlet lifting is currently implemented for SUPG MOR")
+            raise NotImplementedError("Affine (lifting) residual is currently implemented for SUPG MOR")
 
-        q_lifting = {
-            var: np.repeat(ROM.dirichlet_lifting[var][None, :], self.DeC.n_subNodes, axis=0)
-            for var in self.problem.vars
-        }
-        zero_sources = {var: np.zeros_like(q_lifting[var]) for var in self.problem.vars}
+        n_sub, n_dof = self.DeC.n_subNodes, self.FEM2D.n_dof_tot
+        if ROM.has_dirichlet:
+            q_lifting = {var: np.repeat(ROM.dirichlet_lifting[var][None, :], n_sub, axis=0)
+                         for var in self.problem.vars}
+        else:
+            q_lifting = {var: np.zeros((n_sub, n_dof)) for var in self.problem.vars}
+        # Nodal Coriolis coefficient, for the Coriolis term of q_D (zero lifting without Dirichlet)
+        if ROM.has_dirichlet and self.problem.coriolis_non_uniform is not None:
+            coriolis_not_uniform = self.FEM2D.evaluate_function(self.problem.coriolis_non_uniform)
+        else:
+            coriolis_not_uniform = np.zeros(n_dof)
+        if constant_source:
+            # Same value at all sub-nodes, as in the FOM for a source constant in time
+            sub_sources = {var: np.repeat(self.FEM2D.evaluate_function(
+                               lambda x, y, var=var: self.problem.source[var](x, y, 0.0))[None, :], n_sub, axis=0)
+                           for var in self.problem.vars}
+        else:
+            sub_sources = {var: np.zeros((n_sub, n_dof)) for var in self.problem.vars}
         all_sources = {var: np.empty(self.FEM2D.n_dof_tot) for var in self.problem.vars}
         gal_residuals = {var: np.empty(self.FEM2D.n_dof_tot) for var in self.problem.vars}
         all_stabs = {var: np.empty(self.FEM2D.n_dof_tot) for var in self.problem.vars}
@@ -327,7 +350,7 @@ class DeCSpaceTimeSUPGSolver:
         for m in range(1, self.DeC.n_subNodes):
             theta_m = self.DeC.theta[m, :]
             define_sources(
-                all_sources, q_lifting, zero_sources, theta_m,
+                all_sources, q_lifting, sub_sources, theta_m,
                 self.problem.coriolis, coriolis_not_uniform, self.problem.friction,
             )
             get_residual(
@@ -742,23 +765,16 @@ class DeCSpaceTimeSUPGSolver:
             q_save[var][it_save,:] = q_now[var][-1,:]
         tt_save[it_save] = t
 
+        # Reduced non-uniform Coriolis matrices for the current parameters, sum_q theta_q(mu) M_q
+        # from the affine decomposition of c(x; mu) assembled offline (independent of n_dof)
+        self.FEM2D.update_coriolis_matrices_MOR(ROM)
+
+        # Affine part of the reduced residual: residual of the static lifting and, if constant in time,
+        # the external source. A time-dependent external source is evaluated at every sub-node below.
+        self.set_dirichlet_lifting_residual_MOR(ROM, al)
+        time_dependent_source = self.problem.source is not None and self.problem.source_time_dependent
+
         source_FOM = dict()
-        if self.problem.source is not None:
-            for var in self.problem.vars:
-                source_FOM[var] = self.FEM2D.evaluate_function(lambda x, y: self.problem.source[var](x, y, 0.0))
-        else:
-            for var in self.problem.vars:
-                source_FOM[var] = self.FEM2D.evaluate_function(lambda x, y: 0.0)
-
-        source = ROM.project_onto_ROM(source_FOM, apply_lifting=False)
-
-        if self.problem.coriolis_non_uniform is not None:
-            cor_nu = self.FEM2D.evaluate_function(self.problem.coriolis_non_uniform)
-        else:
-            cor_nu = self.FEM2D.evaluate_function(lambda x, y: 0.0)
-
-        self.set_dirichlet_lifting_residual_MOR(ROM, al, cor_nu)
-
         sub_sources = dict()
         for ivar, var in enumerate(ROM.vars):
             sub_sources[var] = np.zeros_like(q_now[var])
@@ -774,17 +790,11 @@ class DeCSpaceTimeSUPGSolver:
                 q[var] = q_now[var][-1,:]
                 for i in range(self.DeC.M_sub):
                     q_now[var][i,:] = q_now[var][-1,:] # previous timestep last update
-            if self.problem.source is not None:
-                ### ALREADY INCLUDED IN THE LIFTING, so I PUT A ZERO SOURCE
-                ### WRONG IF TIME DEPENDENT SOURCE
-                ### ONLY FOR SOURCES THAT ARE INDEPENDENT OF THE VARIABLES
-
+            if time_dependent_source:
+                # A constant external source is already in the affine (lifting) residual
                 for i in range(self.DeC.M_sub + 1):
                     for var in self.problem.vars:
-                        # source_FOM[var] = self.FEM2D.evaluate_function(lambda x,y: self.problem.source[var](x,y,t+dt*self.DeC.beta[i]))
-                        source_FOM[var] = self.FEM2D.evaluate_function(lambda x, y: 0.)
-
-
+                        source_FOM[var] = self.FEM2D.evaluate_function(lambda x, y: self.problem.source[var](x, y, t + dt*self.DeC.beta[i]))
                     source = ROM.project_onto_ROM(source_FOM, apply_lifting=False)
                     for var in ROM.vars:
                         sub_sources[var][i,:] = source[var]
@@ -805,7 +815,7 @@ class DeCSpaceTimeSUPGSolver:
                 # And update of q_now
                 DeC_one_step_MOR(ROM, self.problem, self.DeC, self.FEM2D, dt, al,\
                                  self.stab_curl_coeff, q_prev, L2, q_now, sub_sources=sub_sources,\
-                                 coriolis_not_uni=cor_nu,\
+                                 coriolis_not_uni=None,\
                                  get_residual=get_residual,\
                                  get_stabilization=get_stabilization,\
                                  curl_stabilization=None,\

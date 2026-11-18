@@ -13,9 +13,10 @@ class MOR:
     and DeC iterations in time.
     """
 
-    def __init__(self, problem, FEM2D, DeC, solver, tol=1e-5, GF=True, stab="SUPG", variable_split="u,v,p", only_final_time=False):
+    def __init__(self, problem, FEM2D, DeC, solver, tol=1e-5, GF=True, stab="SUPG", variable_split="u,v,p", only_final_time=False,
+                 coriolis_snapshots=False):
         """Initialize the MOR solver.
-        
+
         Args:
             problem: The problem instance.
             FEM2D: The 2D finite element method instance.
@@ -26,12 +27,16 @@ class MOR:
             stab: The stabilization method to use.
             variable_split: The variable split to use for the reduced basis. #"u,v,p" or "uv,p"
             only_final_time: Whether to only save the final time step.
+            coriolis_snapshots: Whether to append the Coriolis images of the snapshots to the
+                snapshots before the SVD (only effective if the problem has a Coriolis term),
+                see coriolis_snapshot_images.
         """
         self.FEM2D   = FEM2D
         self.DeC     = DeC
         self.problem = problem
         self.variable_split = variable_split
         self.only_final_time = only_final_time
+        self.coriolis_snapshots = coriolis_snapshots
         if self.variable_split == "u,v,p":
             self.vars = ("u", "v", "p")
         elif self.variable_split == "uv,p":
@@ -138,7 +143,55 @@ class MOR:
             inputfile = np.load(inputfile_name, allow_pickle=True)
             self.snapshots = inputfile['snapshots'].item()
 
+        if self.coriolis_snapshots:
+            # Coriolis images of the snapshots with the coefficient of their own offline parameter
+            # (columns of each parameter as in the loop above); the problem is left at the last one
+            n_columns = 1 if self.only_final_time else self.solver.Nt_save
+            self.coriolis_images = {var: np.zeros_like(self.snapshots[var]) for var in ("u", "v")}
+            for idx_mu, mu_ in enumerate(mu_offline):
+                self.problem.set_parameters(mu_)
+                self.set_coriolis_images(slice(idx_mu*n_columns, (idx_mu + 1)*n_columns))
+            self._coriolis_images_of = self.snapshots["u"]
+
         self.compute_SVD(n_rb=n_rb)
+
+    def coriolis_coefficient(self):
+        """Nodal values of the Coriolis coefficient cor + c(x) for the current parameters of the problem."""
+        coefficient = np.full(self.FEM2D.n_dof_tot, float(self.problem.coriolis))
+        if self.problem.coriolis_non_uniform is not None:
+            coefficient += self.FEM2D.evaluate_function(self.problem.coriolis_non_uniform)
+        return coefficient
+
+    def set_coriolis_images(self, columns):
+        """Coriolis sources of the snapshot columns, with the coefficient of the current parameters:
+        -(cor + c(x)) v in the u equation and (cor + c(x)) u in the v equation."""
+        coefficient = self.coriolis_coefficient()[:, None]
+        self.coriolis_images["u"][:, columns] = -coefficient * self.snapshots["v"][:, columns]
+        self.coriolis_images["v"][:, columns] = coefficient * self.snapshots["u"][:, columns]
+
+    def coriolis_snapshot_images(self):
+        """Coriolis images of the snapshots, appended before the SVD if ``coriolis_snapshots``.
+
+        In the reduced model the Coriolis source of one velocity equation, -(cor + c(x)) v for u and
+        (cor + c(x)) u for v (rotation -(cor + c(x)) [v; -u] for uv), is projected onto the basis of
+        that equation (proj, proj_cnu, perp, perp_cnu).  The projection is exact only if the source
+        belongs to that basis, while for vortices u and v are almost orthogonal: appending the
+        sources of the snapshots to the snapshots of the equation where they act makes them
+        representable.  The images are computed from the (homogenized) snapshots, which vanish on
+        Dirichlet nodes, so the enriched basis vanishes there as well.
+        run_offline computes them with the coefficient of the offline parameter of each snapshot;
+        for snapshots set otherwise the coefficient of the current parameters is used.
+        Returns None if the Coriolis coefficient vanishes.
+        """
+        if getattr(self, "_coriolis_images_of", None) is not self.snapshots["u"]:
+            self.coriolis_images = {var: np.zeros_like(self.snapshots[var]) for var in ("u", "v")}
+            self.set_coriolis_images(slice(None))
+            self._coriolis_images_of = self.snapshots["u"]
+        if not (np.any(self.coriolis_images["u"]) or np.any(self.coriolis_images["v"])):
+            return None
+        if self.variable_split == "u,v,p":
+            return {"u": self.coriolis_images["u"], "v": self.coriolis_images["v"]}
+        return {"uv": np.vstack((self.coriolis_images["u"], self.coriolis_images["v"]))}
 
     def compute_SVD(self, n_rb=None):
         """Compute the SVD of the snapshots and truncate the basis according 
@@ -152,8 +205,16 @@ class MOR:
         if self.variable_split == "uv,p":
             self.snapshots["uv"] = np.vstack((self.snapshots["u"], self.snapshots["v"]))
 
+        svd_snapshots = {var: self.snapshots[var] for var in self.vars}
+        if self.coriolis_snapshots:
+            images = self.coriolis_snapshot_images()
+            if images is not None:
+                for var, image in images.items():
+                    svd_snapshots[var] = np.hstack((svd_snapshots[var], image))
+                print("Coriolis images appended to the snapshots of", tuple(images.keys()))
+
         for var in self.vars:
-            self.basis_all[var], self.Sigma_svd[var], _ = np.linalg.svd(self.snapshots[var], full_matrices=False)
+            self.basis_all[var], self.Sigma_svd[var], _ = np.linalg.svd(svd_snapshots[var], full_matrices=False)
             #plt.semilogy(self.Sigma_svd[var],'o')
             #plt.show()
 

@@ -449,20 +449,9 @@ class ImplicitEuler(DeCSpaceTimeSUPGSolver):
             q_save[var][it_save,:] = q_now[var][-1,:]
         tt_save[it_save] = t
 
-        source_FOM = dict()
-        if self.problem.source is not None:
-            for var in self.problem.vars:
-                source_FOM[var] = self.FEM2D.evaluate_function(lambda x, y: self.problem.source[var](x, y, 0.0))
-        else:
-            for var in self.problem.vars:
-                source_FOM[var] = self.FEM2D.evaluate_function(lambda x, y: 0.0)
-
-        source = ROM.project_onto_ROM(source_FOM)
-
-        if self.problem.coriolis_non_uniform is not None:
-            cor_nu = self.FEM2D.evaluate_function(self.problem.coriolis_non_uniform)
-        else:
-            cor_nu = self.FEM2D.evaluate_function(lambda x, y: 0.0)
+        # Reduced non-uniform Coriolis matrices for the current parameters, sum_q theta_q(mu) M_q
+        # from the affine decomposition of c(x; mu) assembled offline (independent of n_dof)
+        self.FEM2D.update_coriolis_matrices_MOR(ROM)
 
         if self.problem.dirichlet is not None:
             dirichlet_BC = dict()
@@ -480,12 +469,14 @@ class ImplicitEuler(DeCSpaceTimeSUPGSolver):
         for ivar, var in enumerate(ROM.vars):
             sub_sources[var] = np.zeros_like(q_now[var])
         vect_source = np.empty((1, size_array))
+        source_FOM = dict()
+        time_dependent_source = self.set_constant_source_MOR(ROM, sub_sources)
 
         tic = time.time()
 
         #Define big matrices
         A, B = self.build_whole_matrices_MOR(ROM, self.stab_coeff, self.geom.dx_min, dirichlet_BC)
-        S = self.define_matrix_sources_implicit_MOR(ROM, self.problem.coriolis, cor_nu, self.problem.friction, \
+        S = self.define_matrix_sources_implicit_MOR(ROM, self.problem.coriolis, None, self.problem.friction, \
                                                     self.FEM2D.operator_MOR, self.stab_coeff, self.geom.dx_min, None)
 
         while (t < self.problem.T_fin and it < self.Nt_max):
@@ -497,7 +488,7 @@ class ImplicitEuler(DeCSpaceTimeSUPGSolver):
             for ivar, var in enumerate(ROM.vars):
                 q_now[var][0,:] = q_now[var][-1,:] # previous timestep last update
             for i in range(2): # t^{n} and t^{n+1}
-                if self.problem.source is not None:
+                if time_dependent_source: # a constant source is already in sub_sources
                     for var in self.problem.vars:
                         source_FOM[var] =  self.FEM2D.evaluate_function(lambda x, y: self.problem.source[var](x, y, t+i*dt))
                     source_ROM = ROM.project_onto_ROM(source_FOM)
@@ -577,6 +568,21 @@ class ImplicitEuler(DeCSpaceTimeSUPGSolver):
         print("")
 
         return q_save, tt_save, comp_time, error, error_vertex
+
+    def set_constant_source_MOR(self, ROM, sub_sources):
+        """Reduced external source constant in time (``problem.source_time_dependent`` False): projected
+        once and copied to all the sub-nodes of ``sub_sources``, instead of at every time step.
+        Returns True if the source is time-dependent, i.e. it must be evaluated in the time loop."""
+        if self.problem.source is None:
+            return False
+        if self.problem.source_time_dependent:
+            return True
+        source_FOM = {var: self.FEM2D.evaluate_function(lambda x, y, var=var: self.problem.source[var](x, y, 0.0))
+                      for var in self.problem.vars}
+        source_ROM = ROM.project_onto_ROM(source_FOM)
+        for var in ROM.vars:
+            sub_sources[var][:, :] = source_ROM[var][None, :]
+        return False
 
     def implicitEuler_one_step(self, dt, A, B, S, q_prev, vect_q, q_now,\
                            vect_source, sub_sources, \
@@ -658,21 +664,21 @@ class ImplicitEuler(DeCSpaceTimeSUPGSolver):
 
     def define_matrix_sources_implicit_MOR(self, ROM, cor, coriolis_not_uni, fric, op, al, dx_min, dirichlet_BC=None):
         """Build momentum and pressure source terms in semi-discrete form for the reduced model.
-    
+
         Signs follow the convention used in `DeC_one_step`, where the assembled
         source terms are moved to the left-hand side of the residual equations.
+        The non-uniform Coriolis coefficient enters through the reduced matrices "<X>_cnu"
+        (Scipy2DFEM.update_coriolis_matrices_MOR, current parameters): ``coriolis_not_uni`` is not used.
         """
         n_rb = ROM.n_rb
         ndof = sum(np.array([ROM.n_rb[k] for k in ROM.vars]))
         S = np.empty([ndof,ndof])
         if ROM.variable_split == "u,v,p":
-            # Reduced counterpart of X@cor_mat in the FOM, with cor_mat = cor*I + diag(coriolis_not_uni):
-            # V_a^T X (cor*I + diag(f)) V_b = cor*X_ab + V_a^T (X diag(f)) V_b
-            op_FOM = self.FEM2D.operator
-            diag_cor_nu = sp.diags(coriolis_not_uni)
+            # Reduced counterpart of X@cor_mat in the FOM, with cor_mat = cor*I + diag(c):
+            # V_a^T X (cor*I + diag(c)) V_b = cor*X_ab + V_a^T X diag(c) V_b, the latter from the affine
+            # decomposition of c (op[var][var_bis][X + "_cnu"])
             def cor_MOR(var, var_bis, matrix):
-                return cor*op[var][var_bis][matrix] + \
-                       ROM.basis[var].T @ (op_FOM[matrix]@diag_cor_nu) @ ROM.basis[var_bis]
+                return cor*op[var][var_bis][matrix] + op[var][var_bis][matrix + "_cnu"]
 
             if self.GF:
                 mass_x, mass_y, DxI, DyI = "mass_tilde_x", "mass_tilde_y", "DxI_tilde", "DyI_tilde"
@@ -691,17 +697,19 @@ class ImplicitEuler(DeCSpaceTimeSUPGSolver):
                            np.zeros((n_rb["p"], n_rb["p"]))]])
         elif ROM.variable_split == "uv,p":
             # Reduced operators are dense: np.block keeps S dense, consistently with A and B
+            # Coriolis: constant part (perp) and non-uniform part c(x) (perp_cnu, current parameters)
+            cor_perp = cor*op["uv"]["uv"]["perp"] + op["uv"]["uv"]["perp_cnu"]
             if self.GF:
                 S = np.block([[fric*op["uv"]["uv"]["mass_tilde_xy"]
-                               - cor*op["uv"]["uv"]["mass_tilde_xy"]@op["uv"]["uv"]["perp"], \
+                               - op["uv"]["uv"]["mass_tilde_xy"]@cor_perp, \
                                np.zeros((n_rb["uv"], n_rb["p"]))], \
-                              [al*dx_min*(fric*op["p"]["uv"]["DivI_tilde"] - cor*op["p"]["uv"]["DivI_tilde"]@op["uv"]["uv"]["perp"]), \
+                              [al*dx_min*(fric*op["p"]["uv"]["DivI_tilde"] - op["p"]["uv"]["DivI_tilde"]@cor_perp), \
                                np.zeros((n_rb["p"], n_rb["p"]))]])
             else:
                 S = np.block([[fric*op["uv"]["uv"]["mass"]
-                               - cor*op["uv"]["uv"]["mass"]@op["uv"]["uv"]["perp"], \
+                               - op["uv"]["uv"]["mass"]@cor_perp, \
                                np.zeros((n_rb["uv"], n_rb["p"]))], \
-                              [al*dx_min*(fric*op["p"]["uv"]["DivI"] - cor*op["p"]["uv"]["DivI"]@op["uv"]["uv"]["perp"]), \
+                              [al*dx_min*(fric*op["p"]["uv"]["DivI"] - op["p"]["uv"]["DivI"]@cor_perp), \
                                np.zeros((n_rb["p"], n_rb["p"]))]])
 
 
@@ -1215,20 +1223,9 @@ class ImplicitDec(ImplicitEuler):
             q_save[var][it_save,:] = q_now[var][-1,:]
         tt_save[it_save] = t
 
-        source_FOM = dict()
-        if self.problem.source is not None:
-            for var in self.problem.vars:
-                source_FOM[var] = self.FEM2D.evaluate_function(lambda x, y: self.problem.source[var](x, y, 0.0))
-        else:
-            for var in self.problem.vars:
-                source_FOM[var] = self.FEM2D.evaluate_function(lambda x, y: 0.0)
-
-        source = ROM.project_onto_ROM(source_FOM)
-
-        if self.problem.coriolis_non_uniform is not None:
-            cor_nu = self.FEM2D.evaluate_function(self.problem.coriolis_non_uniform)
-        else:
-            cor_nu = self.FEM2D.evaluate_function(lambda x, y: 0.0)
+        # Reduced non-uniform Coriolis matrices for the current parameters, sum_q theta_q(mu) M_q
+        # from the affine decomposition of c(x; mu) assembled offline (independent of n_dof)
+        self.FEM2D.update_coriolis_matrices_MOR(ROM)
 
         if self.problem.dirichlet is not None:
             raise NotImplementedError("Not implemented boundary condition for MOR solver")
@@ -1236,11 +1233,13 @@ class ImplicitDec(ImplicitEuler):
         sub_sources = dict()
         for ivar, var in enumerate(ROM.vars):
             sub_sources[var] = np.zeros_like(q_now[var])
+        source_FOM = dict()
+        time_dependent_source = self.set_constant_source_MOR(ROM, sub_sources)
 
         tic = time.time()
 
         _, B, L = self.build_whole_matrices_MOR(ROM, self.stab_coeff, self.geom.dx_min, None)
-        S = self.define_matrix_sources_implicit_MOR(ROM, self.problem.coriolis, cor_nu, self.problem.friction, \
+        S = self.define_matrix_sources_implicit_MOR(ROM, self.problem.coriolis, None, self.problem.friction, \
                                                 self.FEM2D.operator_MOR, self.stab_coeff, self.geom.dx_min, None)
 
         while (t < self.problem.T_fin and it < self.Nt_max):
@@ -1253,7 +1252,7 @@ class ImplicitDec(ImplicitEuler):
                 q[var] = q_now[var][-1,:]
                 for i in range(self.DeC.M_sub):
                     q_now[var][i,:] = q_now[var][-1,:] # previous timestep last update
-            if self.problem.source is not None:
+            if time_dependent_source: # a constant source is already in sub_sources
                 for i in range(self.DeC.M_sub+1):
                     for var in self.problem.vars:
                         source_FOM[var] = self.FEM2D.evaluate_function(lambda x, y: self.problem.source[var](x, y, t+dt*self.DeC.beta[i]))
@@ -1274,8 +1273,9 @@ class ImplicitDec(ImplicitEuler):
 
                 # Compute L2 high order space time discretization of the residual
                 # And update of q_now
+                # The reduced sources use the reduced Coriolis matrices: no nodal coefficient (None)
                 self.implicitDeC_one_step(dt, L, B, S, q_prev, vect_q, L2, vect_L2, q_now,\
-                             cor_nu, sub_sources=sub_sources,\
+                             None, sub_sources=sub_sources,\
                              get_residual=get_residual,\
                              get_stabilization=get_stabilization,\
                              curl_stabilization=curl_stabilization,\

@@ -22,7 +22,6 @@ def define_sources(all_sources, q_prev, sub_sources, theta_m, cor, coriolis_not_
 
     return all_sources
 
-#GO: Is coriolis_not_uni missing?
 def define_sources_MOR(op, all_sources, q_prev, sub_sources, theta_m, cor, coriolis_not_uni, fric):
     """Build momentum and pressure source terms in semi-discrete form.
 
@@ -30,13 +29,17 @@ def define_sources_MOR(op, all_sources, q_prev, sub_sources, theta_m, cor, corio
     source terms are moved to the left-hand side of the residual equations.
     The Coriolis term couples u and v, which live in different reduced bases:
     after the time summation, the other velocity is projected onto the basis
-    of the equation with op["u"]["v"]["proj"] (resp. op["v"]["u"]["proj"]).
+    of the equation with op["u"]["v"]["proj"] (resp. op["v"]["u"]["proj"]),
+    and with op["u"]["v"]["proj_cnu"] (resp. op["v"]["u"]["proj_cnu"]) for the
+    non-uniform part c(x). The nodal values ``coriolis_not_uni`` are not used:
+    c(x) is already in proj_cnu, from its affine decomposition in the parameters
+    (Scipy2DFEM.build_coriolis_matrices_MOR offline, update_coriolis_matrices_MOR online).
     """
 
-    all_sources["u"][:] = -cor* (op["u"]["v"]["proj"] @ (theta_m @ q_prev["v"])) \
+    all_sources["u"][:] = -(cor*op["u"]["v"]["proj"] + op["u"]["v"]["proj_cnu"]) @ (theta_m @ q_prev["v"]) \
         + fric* (theta_m @ q_prev["u"]) \
         - theta_m@sub_sources["u"]
-    all_sources["v"][:] = cor* (op["v"]["u"]["proj"] @ (theta_m @ q_prev["u"]))\
+    all_sources["v"][:] = (cor*op["v"]["u"]["proj"] + op["v"]["u"]["proj_cnu"]) @ (theta_m @ q_prev["u"])\
         + fric* (theta_m @ q_prev["v"])\
         - theta_m@sub_sources["v"]
     all_sources["p"][:] = - theta_m@sub_sources["p"]
@@ -48,9 +51,13 @@ def define_sources_MOR_uv_p(op, all_sources, q_prev, sub_sources, theta_m, cor, 
 
     Signs follow the convention used in `DeC_one_step`, where the assembled
     source terms are moved to the left-hand side of the residual equations.
+    The Coriolis term rotates the velocity: the rotated basis is projected onto the
+    basis of uv with op["uv"]["uv"]["perp"] (constant part) and op["uv"]["uv"]["perp_cnu"]
+    (non-uniform part c(x), affine decomposition in the parameters: Scipy2DFEM.build_coriolis_matrices_MOR
+    offline, update_coriolis_matrices_MOR online). ``coriolis_not_uni`` is not used.
     """
 
-    all_sources["uv"][:] = -cor* op["uv"]["uv"]["perp"]@(theta_m@ q_prev["uv"])\
+    all_sources["uv"][:] = -(cor*op["uv"]["uv"]["perp"] + op["uv"]["uv"]["perp_cnu"])@(theta_m@ q_prev["uv"])\
         + fric* (theta_m @ q_prev["uv"])\
         - theta_m@sub_sources["uv"]
     all_sources["p"][:] = - theta_m@sub_sources["p"]
