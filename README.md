@@ -27,12 +27,12 @@ Then, if you want to use jupyter notebooks, you need to run also
 python -m ipykernel install --user --name=gfsupg --display-name "Python (gfsupg)"
 ```
 
-The solver is in [gfsupg/solver.py](gfsupg/solver.py) and the problem definition is in [gfsupg/problem.py](gfsupg/problem.py) including all the test cases.
+The explicit DeC solver is in [gfsupg/solver.py](gfsupg/solver.py) and the implicit Euler and implicit DeC solvers are in [gfsupg/ImplicitSolvers.py](gfsupg/ImplicitSolvers.py). They are built on the finite element spaces and operators in [gfsupg/fem](gfsupg/fem) and on the DeC residuals and stabilizations in [gfsupg/dec](gfsupg/dec). The reduced-order model is in [gfsupg/MOR.py](gfsupg/MOR.py), and the problem definition is in [gfsupg/problem.py](gfsupg/problem.py) including all the test cases.
 Some auxiliary functions are in [gfsupg/plotting.py](gfsupg/plotting.py) and some quadrature utilities are in [gfsupg/quadr.py](gfsupg/quadr.py).
 
 To start, the main script to run is [apps/test_SUPG.py](apps/test_SUPG.py) where you can select the test case to run and the SUPG and the GF-SUPG codes and compare them.
 
-There are several other scripts in the `apps` folder to test various aspects of the method: convergence tests, perturbation tests, testing the kernels of the methods, plot scripts, testing the operators on analytical div-free solutions, etc.
+There are several other scripts in the `apps` folder to test various aspects of the method: convergence tests, perturbation tests, testing the kernels of the methods, plot scripts, testing the operators on analytical div-free solutions, etc. The reduced-order model is tested by the scripts `apps/test_SUPG_MOR*.py`.
 
 
 ## Slides
@@ -119,7 +119,7 @@ Symbols and definitions in 1D, omitting the cell $\mathcal{C}_{ij}$ indexes, usi
 [x] MOR for explicit method
 [ ] Computing residuals
 [x] Checking if higher CFLs are fine (with explicit up to 5 working)
-[ ] Boundary conditions
+[x] Boundary conditions (Dirichlet conditions through a static lifting, explicit DeC only)
 [ ] Decrease the mesh size and get strong reduction and check the error convergence wrt reduced dimension
 
-[ ] Implicit MOR
+[x] Implicit MOR (implicit Euler and implicit DeC, without Dirichlet conditions)

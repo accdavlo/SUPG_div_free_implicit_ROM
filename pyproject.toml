@@ -16,4 +16,4 @@ dependencies = [
 
 
 [tool.setuptools]
-packages = ["gfsupg"]
+packages = ["gfsupg", "gfsupg.fem", "gfsupg.dec"]
