@@ -130,7 +130,6 @@ class ImplicitEuler(DeCSpaceTimeSUPGSolver):
 
     def build_whole_matrices_MOR(self, ROM, a, dx, dirichlet_BC=None):
         n_rb = ROM.n_rb
-        #basis = ROM.basis
 
         if ROM.variable_split == "u,v,p":
             A_C = np.vstack([np.hstack([self.FEM2D.operator_MOR["u"]["u"]["mass"], np.zeros((n_rb["u"], n_rb["v"])), np.zeros((n_rb["u"], n_rb["p"]))]), \
@@ -722,7 +721,6 @@ class ImplicitEuler(DeCSpaceTimeSUPGSolver):
         all_sources_u = -theta_m@sub_sources['u']
         all_sources_v = -theta_m@sub_sources['v']
         all_sources_p = -theta_m@sub_sources['p']
-        #self.build_whole_q_vector(all_sources, vect_sources)
         if self.GF:
             vect_sources[:] = -np.hstack([op["mass_tilde_x"]@all_sources_u + al*dx_min*op["DxM_tilde"]@all_sources_p,
                                        op["mass_tilde_y"]@all_sources_v + al*dx_min*op["DyM_tilde"]@all_sources_p,
@@ -734,7 +732,6 @@ class ImplicitEuler(DeCSpaceTimeSUPGSolver):
 
     def define_vector_sources_implicit_MOR(self, ROM, sub_sources, vect_sources, theta_m, op, al, dx_min):
         all_sources_p = -theta_m@sub_sources['p']
-        #self.build_whole_q_vector(all_sources, vect_sources)
         if ROM.variable_split == "u,v,p":
             all_sources_u = -theta_m@sub_sources['u']
             all_sources_v = -theta_m@sub_sources['v']
@@ -1064,11 +1061,6 @@ class ImplicitDec(ImplicitEuler):
 
         if dirichlet_BC is not None:
             raise NotImplementedError("Dirichlet BC not implemented for DEC-MOR yet")
-            # for bc_item in dirichlet_BC.keys():
-            #         for i in dirichlet_BC[bc_item].indexes:
-            #             L = delete_row_in_coo_and_keep_diag_one(L, i)
-            #             L = delete_row_in_coo_and_keep_diag_one(L, i + self.FEM2D.n_dof_tot)
-            #             L = delete_row_in_coo_and_keep_diag_one(L, i + 2*self.FEM2D.n_dof_tot)
 
 
         return A, B, L
@@ -1093,9 +1085,8 @@ class ImplicitDec(ImplicitEuler):
         else:
             op    = self.FEM2D.operator_MOR
             vars_ = ROM.vars
-        #stab_curl_coeff = self.stab_curl_coeff
+        #stab_curl_coeff = self.stab_curl_coeff # needed by the curl stabilization below, if switched on
 
-        #self.build_whole_q_vector(q_prev, vect_q)
         all_sources   = dict()
         gal_residuals = dict()
         all_stabs     = dict()
@@ -1281,15 +1272,6 @@ class ImplicitDec(ImplicitEuler):
                              curl_stabilization=curl_stabilization,\
                              dirichlet_BC=None,
                              curl_stab_flag=curl_stab_flag, ROM=ROM)
-                # STILL EXPLICIT ROM!
-                #DeC_one_step_MOR(ROM,self.problem, self.DeC, self.FEM2D, dt, al,\
-                #                 self.stab_curl_coeff, q_prev, L2, q_now, sub_sources = sub_sources,\
-                #                 coriolis_not_uni = cor_nu,\
-                #                 get_residual=get_residual,\
-                #                 get_stabilization=get_stabilization,\
-                #                 curl_stabilization=None,\
-                #                 dirichlet_BC=None,
-                #                 curl_stab_flag=curl_stab_flag)
 
             for var in ROM.vars:
                 q[var] = q_now[var][-1,:]
@@ -1303,10 +1285,6 @@ class ImplicitDec(ImplicitEuler):
                 for var in ROM.vars:
                     q_save[var][it_save,:] = q_now[var][-1,:]
                 tt_save[it_save] = t
-
-        #print("Iteration %07d, time %1.5f, max vars %1.3f  %1.3f  %1.3f ,  min vars %1.3f  %1.3f  %1.3f "%(it,t,\
-        #           np.max(q["u"]),np.max(q["v"]),np.max(q["p"]),\
-        #            np.min(q["u"]),np.min(q["v"]),np.min(q["p"])  ))
 
         # Final step to save
         it_save += 1

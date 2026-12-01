@@ -138,78 +138,6 @@ class DeCSpaceTimeSUPGSolver:
         op["Zy_int_Mx"] = op["DyI_tilde"]\
                        -op["DyI"]@op["inv_lump"]@op["mass_tilde_y"]
 
-    def set_second_derivative_operators_MOR(self):
-        """If trick second der is used, then instead of the second derivative operator
-        we set the composition of the first derivative operators with
-        the inverse of the lumped mass matrix to match the kernels of the central part"""
-        op = self.FEM2D.operator_MOR
-        for var in self.problem.vars:
-            for var_bis in self.problem.vars:
-                if self.trick_second_der:
-                    op[var][var_bis]["DxDx2"] = op[var][var_bis]["DxI"]@op[var_bis][var]["inv_lump"]@op[var][var_bis]["IDx"]
-                    op[var][var_bis]["DyDy2"] = op[var][var_bis]["DyI"]@op[var_bis][var]["inv_lump"]@op[var][var_bis]["IDy"]
-                    op[var][var_bis]["DxDx2_tilde"] = \
-                        op[var][var_bis]["DxI"]@\
-                        op[var_bis][var]["inv_lump"]@\
-                        op[var][var_bis]["mass_tilde_y"]@\
-                        op[var_bis][var]["inv_lump"]@\
-                        op[var][var_bis]["IDx"]
-                    op[var][var_bis]["DyDy2_tilde"] = \
-                        op[var][var_bis]["DyI"]@\
-                        op[var_bis][var]["inv_lump"]@\
-                        op[var][var_bis]["mass_tilde_x"]@\
-                        op[var_bis][var]["inv_lump"]@\
-                        op[var][var_bis]["IDy"]
-                else:
-                    op[var][var_bis]["DxDx2"] = op[var][var_bis]["DxDx"]
-                    op[var][var_bis]["DyDy2"] = op[var][var_bis]["DyDy"]
-                    op[var][var_bis]["DxDx2_tilde"] = op[var][var_bis]["DxDx_tilde"]
-                    op[var][var_bis]["DyDy2_tilde"] = op[var][var_bis]["DyDy_tilde"]
-
-                op[var][var_bis]["DxDx3"] = op[var][var_bis]["DxI"]@op[var_bis][var]["inv_lump"]@op[var][var_bis]["IDx"]
-                op[var][var_bis]["DyDy3"] = op[var][var_bis]["DyI"]@op[var_bis][var]["inv_lump"]@op[var][var_bis]["IDy"]
-
-
-                op[var][var_bis]["DxDx3_tilde"] = \
-                    op[var][var_bis]["DxI"]@\
-                    op[var_bis][var]["inv_lump"]@\
-                    op[var][var_bis]["mass_tilde_y"]@\
-                    op[var_bis][var]["inv_lump"]@\
-                    op[var][var_bis]["IDx"]
-                op[var][var_bis]["DyDy3_tilde"] = \
-                    op[var][var_bis]["DyI"]@\
-                    op[var_bis][var]["inv_lump"]@\
-                    op[var][var_bis]["mass_tilde_x"]@\
-                    op[var_bis][var]["inv_lump"]@\
-                    op[var][var_bis]["IDy"]
-
-                op[var][var_bis]["ZxMy"] =   op[var][var_bis]["DxDx"]-op[var][var_bis]["DxDx3"]
-                op[var][var_bis]["ZyMx"] =   op[var][var_bis]["DyDy"]-op[var][var_bis]["DyDy3"]
-
-                op[var][var_bis]["ZxMy_tilde"] =   op[var][var_bis]["DxDx_tilde"]-op[var][var_bis]["DxDx3_tilde"]
-                op[var][var_bis]["ZyMx_tilde"] =   op[var][var_bis]["DyDy_tilde"]-op[var][var_bis]["DyDy3_tilde"]
-
-                op[var][var_bis]["DxZy_int"] =   op[var][var_bis]["DyDx_tilde"]-\
-                                                    op[var][var_bis]["DyI"]@\
-                                                    op[var_bis][var]["inv_lump"]@\
-                                                    op[var][var_bis]["IDx_tilde"]
-
-                op[var][var_bis]["DyZx_int"] =   op[var][var_bis]["DxDy_tilde"]-\
-                                                    op[var][var_bis]["DxI"]@\
-                                                    op[var_bis][var]["inv_lump"]@\
-                                                    op[var][var_bis]["IDy_tilde"]
-
-                op[var][var_bis]["My_tilde_Zx_int"] =  op[var][var_bis]["DxM_tilde"] - \
-                            op[var][var_bis]["DxI"]@op[var_bis][var]["inv_lump"]@op[var][var_bis]["mass_tilde_tilde"]
-
-                op[var][var_bis]["Mx_tilde_Zy_int"] =  op[var][var_bis]["DyM_tilde"]- \
-                            op[var][var_bis]["DyI"]@op[var_bis][var]["inv_lump"]@op[var][var_bis]["mass_tilde_tilde"]
-
-                op[var][var_bis]["Zx_int_My"] = op[var][var_bis]["DxI_tilde"]\
-                            -op[var][var_bis]["DxI"]@op[var_bis][var]["inv_lump"]@op[var][var_bis]["mass_tilde_x"]
-                op[var][var_bis]["Zy_int_Mx"] = op[var][var_bis]["DyI_tilde"]\
-                            -op[var][var_bis]["DyI"]@op[var_bis][var]["inv_lump"]@op[var][var_bis]["mass_tilde_y"]
-
     def set_ic(self):
         if hasattr(self.problem, "perturbation") and hasattr(self.problem, "steady_state_test"):
             if "num" in self.problem.name:
@@ -733,8 +661,6 @@ class DeCSpaceTimeSUPGSolver:
         self.stab_coeff = al
         self.stab_curl_coeff = 1e-4
 
-        # self.set_second_derivative_operators_MOR()
-
         dt_save = self.problem.T_fin/(self.Nt_save-2)
 
         q_save = dict()
@@ -834,11 +760,6 @@ class DeCSpaceTimeSUPGSolver:
                 for var in ROM.vars:
                     q_save[var][it_save,:] = q_now[var][-1,:]
                 tt_save[it_save] = t
-
-        #print("Iteration %07d, time %1.5f, max vars %1.3f  %1.3f  %1.3f ,  min vars %1.3f  %1.3f  %1.3f "%(it,t,\
-        #           np.max(q["u"]),np.max(q["v"]),np.max(q["p"]),\
-        #            np.min(q["u"]),np.min(q["v"]),np.min(q["p"])  ))
-
 
         # Final step to save
         it_save += 1

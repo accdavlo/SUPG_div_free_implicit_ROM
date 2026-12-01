@@ -215,8 +215,6 @@ class MOR:
 
         for var in self.vars:
             self.basis_all[var], self.Sigma_svd[var], _ = np.linalg.svd(svd_snapshots[var], full_matrices=False)
-            #plt.semilogy(self.Sigma_svd[var],'o')
-            #plt.show()
 
         self.truncate_basis(n_rb=n_rb, tol=self.tol)
 
