@@ -97,7 +97,7 @@ rank_tol = 1e-10 # Complete basis: modes with singular value below rank_tol*s_0 
 
 load_sol = False
 fom_tol = None # If not None, fail when the complete-basis ROM vs FOM final-time error exceeds it
-plot = True
+plot = False # True: save (and show) the figures of the report
 
 ################### Test-specific routines (Coriolis checks) ###############################
 # State of the reduced space: projection of consecutive (homogenized) FOM states, one per DeC sub-node

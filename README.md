@@ -32,7 +32,7 @@ Some auxiliary functions are in [gfsupg/plotting.py](gfsupg/plotting.py) and som
 
 To start, the main script to run is [apps/test_SUPG.py](apps/test_SUPG.py) where you can select the test case to run and the SUPG and the GF-SUPG codes and compare them.
 
-There are several other scripts in the `apps` folder to test various aspects of the method: convergence tests, perturbation tests, testing the kernels of the methods, plot scripts, testing the operators on analytical div-free solutions, etc. The reduced-order model is tested by the scripts `apps/test_SUPG_MOR*.py`.
+There are several other scripts in the `apps` folder to test various aspects of the method: convergence tests, perturbation tests, testing the kernels of the methods, plot scripts, testing the operators on analytical div-free solutions, etc. The regression tests of the reduced-order model are in the `tests` folder (`tests/test_SUPG_MOR*.py`, to be run from that folder).
 
 
 ## Slides

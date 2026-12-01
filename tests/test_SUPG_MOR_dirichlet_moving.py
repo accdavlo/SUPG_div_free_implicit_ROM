@@ -64,8 +64,8 @@ append_source = True # Append the (homogenized) source at the saved times to the
 load_sol = False # Load the snapshots from file, if available (the file name contains all the settings they depend on)
 dirichlet_tol = 1e-8 # Maximum admissible error on the Dirichlet data
 rank_tol = 1e-8 # Complete basis: modes with singular value below rank_tol*s_0 are numerical null space (their round-off on the boundary grows like eps/rank_tol)
-fom_tol = None # If not None, fail when the complete-basis ROM vs FOM final-time error exceeds it
-plot = True
+fom_tol = 1e-4 # Fail when the complete-basis ROM vs FOM final-time error exceeds it (None: no check)
+plot = False # True: save (and show) the figures of the report
 
 ################### Test-specific routines (Dirichlet data and checks) ###############################
 # FOM rows constrained by the Dirichlet conditions for a FOM ("u", "v", "p") or ROM ("uv") variable
@@ -249,6 +249,8 @@ for i, tol in enumerate(tols):
 # The lifting and the homogeneous basis must enforce the data for any truncation
 if np.max(bc_err_tols) > dirichlet_tol:
     raise AssertionError(f"Dirichlet condition not enforced with a truncated basis (max error {np.max(bc_err_tols):.3e})")
+
+print("\nAll checks passed")
 
 ####################### Post-processing #########################
 if plot:

@@ -9,7 +9,7 @@ so that with the complete basis it is representable exactly.
    projection of the FOM ones (explicit residual and, for the implicit
    integrators, the implicit source vector) up to rounding.  Since the source is
    a snapshot, V V^T s = s, so a difference reveals an error in the reduced assembly.
-2. Tolerance study (as in test_SUPG_MOR.py): for each POD tolerance, number of
+2. Tolerance study: for each POD tolerance, number of
    reduced modes, error w.r.t. the FOM and the exact solution, and speedup.
 
 The settings are in the "Flags" section below.
@@ -54,8 +54,8 @@ online_amplitude = 0.015
 tols = np.array([1e-1, 1e-2, 1e-3, 1e-4])
 
 load_sol = False
-fom_tol = None # If not None, fail when the complete-basis ROM vs FOM final-time error exceeds it
-plot = True
+fom_tol = 1e-4 # Fail when the complete-basis ROM vs FOM final-time error exceeds it (None: no check)
+plot = False # True: save (and show) the figures of the report
 
 ################### Test-specific routines (source representation and checks) ###############################
 # Physical source only (FEM2D.compute_sources also adds Coriolis and friction terms)
@@ -286,6 +286,8 @@ for i, tol in enumerate(tols):
     row += "  ".join(f"{err_tols[var][i]:.2e}  " for var in problem.vars)
     row += f"  {speedup_tols[i]:6.2f}"
     print(row)
+
+print("\nAll checks passed")
 
 ####################### Post-processing #########################
 if plot:

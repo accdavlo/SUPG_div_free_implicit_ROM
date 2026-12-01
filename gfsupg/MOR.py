@@ -98,12 +98,12 @@ class MOR:
         # Generate (or read) the snapshots
         if self.only_final_time:
             inputfile_name = os.path.join(self.problem.folderName, \
-                                          f"snapshots_final_time_offline_{self.GF_string}_ord_\
-                                          {self.solver.FEM2D.FEM1Dx.degree+1}_N_{self.FEM2D.geom.N_elem_dir[0]}.npz")
+                                          f"snapshots_final_time_offline_{self.GF_string}_ord_"
+                                          f"{self.solver.FEM2D.FEM1Dx.degree+1}_N_{self.FEM2D.geom.N_elem_dir[0]}.npz")
         else:
             inputfile_name = os.path.join(self.problem.folderName, \
-                                          f"snapshots_offline_{self.GF_string}_ord_\
-                                          {self.solver.FEM2D.FEM1Dx.degree+1}_N_{self.FEM2D.geom.N_elem_dir[0]}.npz")
+                                          f"snapshots_offline_{self.GF_string}_ord_"
+                                          f"{self.solver.FEM2D.FEM1Dx.degree+1}_N_{self.FEM2D.geom.N_elem_dir[0]}.npz")
 
         # Saved snapshot files from older runs contain non-homogeneous data and
         # cannot be reused safely for a constrained ROM.
