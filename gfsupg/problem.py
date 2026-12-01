@@ -101,8 +101,8 @@ class LinearAcoustic2D(ConservationLaw):
         return self.exact
 
     def _setup_geometry_folder(self):
+        # Folder of the serialized FEM operators: created by Scipy2DFEM only if they are saved
         self.geometry_folder = f"Geometry_{self.geometry_name}/"
-        os.makedirs(self.geometry_folder, exist_ok=True)
 
 
 # --- Concrete Child Test Cases ---

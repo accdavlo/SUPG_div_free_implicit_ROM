@@ -43,6 +43,9 @@ class Scipy2DFEM:
 
         if folder is not None:
             save_operators_path = geom.geometry_folder + 'FEM2D_operators_ord%d_N%04d.pkl'%(FEM1Dx.degree+1, geom.N_elem_dir[0])
+            if self.save_operators:
+                # The geometry folder is created only when the operators are saved
+                os.makedirs(geom.geometry_folder, exist_ok=True)
 
         self.FEM1Dx = FEM1Dx
         if FEM1Dy is None:

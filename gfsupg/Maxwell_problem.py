@@ -83,7 +83,6 @@ class Maxwell2D(ConservationLaw):
             self.BC = np.array([0,0,0,0], dtype=np.int32) # periodic
 
         self.geometry_folder = "Geometry_"+self.geometry_name+"/"
-        os.makedirs(self.geometry_folder, exist_ok=True)
 
     def dirichlet_BC(self):
 
