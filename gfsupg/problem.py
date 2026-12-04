@@ -23,8 +23,16 @@ class LinearAcoustic2D(ConservationLaw):
         self.c = 1.0
         self.equations = "acoustics"
         self.coriolis               = 0.0
+        # Non-uniform Coriolis coefficient c(x, y), added to the constant one: set it with
+        # set_coriolis_non_uniform, which also stores its affine decomposition for the reduced model
         self.coriolis_non_uniform   = None
+        self.coriolis_non_uniform_affine = None
+        self._coriolis_non_uniform_sum   = None
         self.source                 = None
+        # External source (independent of the variables) varying in time? If False, the reduced explicit
+        # solver includes it once in the affine (lifting) residual; if True, it is evaluated at every DeC
+        # sub-node. True is always correct, False only for sources constant in time.
+        self.source_time_dependent  = True
         self.p_source               = None
         self.friction               = 0.0
         
@@ -49,6 +57,32 @@ class LinearAcoustic2D(ConservationLaw):
         """Calculates maximum time-step constraint."""
         return np.min(dx) / abs(self.c)
 
+    def set_coriolis_non_uniform(self, terms):
+        """Non-uniform Coriolis coefficient in affine form c(x; mu) = sum_q theta_q(mu) c_q(x).
+
+        ``terms`` is a list of pairs (theta_q, c_q): theta_q() returns the scalar coefficient for the
+        current parameters (it reads them at call time, as the other lambdas of the problem), c_q(x, y)
+        does not depend on the parameters.  The reduced model assembles one matrix per c_q offline and
+        combines them online with the theta_q (Scipy2DFEM.build_coriolis_matrices_MOR).  The nodal
+        coefficient used by the FOM, ``coriolis_non_uniform``, is the sum of the terms.
+        A coefficient independent of the parameters is one term with theta = 1.
+        """
+        self.coriolis_non_uniform_affine = list(terms)
+        self._coriolis_non_uniform_sum = lambda x, y, t=0: sum(
+            theta_q() * c_q(x, y) for theta_q, c_q in self.coriolis_non_uniform_affine)
+        self.coriolis_non_uniform = self._coriolis_non_uniform_sum
+
+    def coriolis_affine_terms(self):
+        """Terms (theta_q, c_q) of the affine decomposition of the non-uniform Coriolis coefficient
+        (empty list without it), used by the reduced model."""
+        if self.coriolis_non_uniform is None:
+            return []
+        if self.coriolis_non_uniform is not self._coriolis_non_uniform_sum:
+            raise ValueError("The reduced model needs the affine decomposition of the non-uniform Coriolis "
+                             "coefficient: define it with set_coriolis_non_uniform([(theta_q, c_q), ...]) "
+                             "instead of assigning coriolis_non_uniform")
+        return self.coriolis_non_uniform_affine
+
     def define_parameters(self):
         pass
 
@@ -67,8 +101,8 @@ class LinearAcoustic2D(ConservationLaw):
         return self.exact
 
     def _setup_geometry_folder(self):
+        # Folder of the serialized FEM operators: created by Scipy2DFEM only if they are saved
         self.geometry_folder = f"Geometry_{self.geometry_name}/"
-        os.makedirs(self.geometry_folder, exist_ok=True)
 
 
 # --- Concrete Child Test Cases ---
@@ -131,11 +165,13 @@ class VortexTestCase(LinearAcoustic2D):
         return self.exact
 
 class CoriolisVortexTestCase(LinearAcoustic2D):
-    def __init__(self, basis_name="coriolis_vortex", pert_coeff=None, is_long=False, pert_type=None):
+    def __init__(self, basis_name="coriolis_vortex", pert_coeff=None, is_long=False, pert_type=None, is_dirichlet=False):
         self.is_long = is_long
         self.pert_type = pert_type
+        self.is_dirichlet = is_dirichlet # Dirichlet conditions on the whole boundary also for the short test
         self.basis_name = basis_name
-        name = f"{basis_name}_{'long' if is_long else 'short'}" + (f"_{pert_type}_perturbation" if pert_type else "")
+        name = f"{basis_name}_{'long' if is_long else 'short'}" + (f"_{pert_type}_perturbation" if pert_type else "") \
+               + ("_dirichlet" if is_dirichlet else "")
 
         T_fin = 100.0 if is_long else (0.35 if pert_type else 1.0)
         super().__init__(name, pert_coeff, T_fin)
@@ -150,7 +186,7 @@ class CoriolisVortexTestCase(LinearAcoustic2D):
 
     def dirichlet_BC(self):
         # Specific boundary overriding rules
-        if self.is_long:
+        if self.is_long or self.is_dirichlet:
             self.dirichlet = {"all": self.vars}
         else:
             self.dirichlet = None
@@ -187,6 +223,12 @@ class CoriolisVortexTestCase(LinearAcoustic2D):
             "p": lambda x, y, t: 1.0 - self.coriolis * gaussian_vortex_pressure_function(x, y, x0, y0)
         }
         return self.exact
+
+    def set_parameters(self, mu):
+        # Coriolis coefficient: the lambdas in IC and exact solution read it at evaluation time
+        self.coriolis = mu[0]
+        if hasattr(self, "steady_state_test"):
+            self.steady_state_test.set_parameters(mu)
 
 
 class SmoothVortexTestCase(LinearAcoustic2D):
@@ -238,7 +280,7 @@ class SmoothVortexTestCase(LinearAcoustic2D):
             self.base_test = base_str
 
             if self.pert_type != "an":
-                self.steady_state_test = type(self)(is_long=True)
+                self.steady_state_test = type(self)(is_long=True, is_smaller=self.is_smaller)
 
             x0_p, y0_p = 0.4, 0.43
             if self.is_smaller and self.pert_type != "an":
@@ -276,15 +318,18 @@ class SmoothVortexTestCase(LinearAcoustic2D):
 
 class SmoothVortexTestCaseParam(LinearAcoustic2D):
     def __init__(self, basis_name="smooth_vortex_param", pert_coeff=None, is_long=False, pert_type=None, is_smaller=False, \
-                 g=9.81, r0=0.45, coeff_exp=1):
+                 g=9.81, r0=0.45, coeff_exp=1, is_dirichlet=False):
         self.is_long = is_long
         self.pert_type = pert_type
         self.is_smaller = is_smaller
+        self.is_dirichlet = is_dirichlet # Dirichlet conditions on the whole boundary (values of the initial condition)
+        if is_smaller and is_dirichlet:
+            raise ValueError("The periodic smooth vortex (is_smaller=True) has no Dirichlet conditions")
         self.basis_name = basis_name
         self.g = g
         self.r0 = r0
         self.coeff_exp = coeff_exp
-        name = ("smaller_" if self.is_smaller else "") + f"{basis_name}_{'long' if is_long else 'short'}" + (f"_{pert_type}_perturbation" if pert_type else "")
+        name = ("smaller_" if self.is_smaller else "") + f"{basis_name}_{'long' if is_long else 'short'}" + (f"_{pert_type}_perturbation" if pert_type else "") + ("_dirichlet" if is_dirichlet else "")
 
         T_fin = 100.0 if is_long else (0.35 if pert_type else 1.0)
         super().__init__(name, pert_coeff, T_fin)
@@ -301,7 +346,7 @@ class SmoothVortexTestCaseParam(LinearAcoustic2D):
         self._setup_geometry_folder()
 
     def dirichlet_BC(self):
-        if self.pert_type == "opt":
+        if self.is_dirichlet or self.pert_type == "opt":
             self.dirichlet = {"all": self.vars}
         else:
             self.dirichlet = None
@@ -326,7 +371,8 @@ class SmoothVortexTestCaseParam(LinearAcoustic2D):
             self.base_test = base_str
 
             if self.pert_type != "an":
-                self.steady_state_test = type(self)(is_long=True)
+                self.steady_state_test = type(self)(is_long=True, is_smaller=self.is_smaller, \
+                                                    g=self.g, r0=self.r0, coeff_exp=self.coeff_exp, is_dirichlet=self.is_dirichlet)
 
             x0_p, y0_p = 0.4, 0.43
             if self.is_smaller and self.pert_type != "an":
@@ -365,6 +411,8 @@ class SmoothVortexTestCaseParam(LinearAcoustic2D):
         self.g = mu[0]
         self.r0 = mu[1]
         self.coeff_exp = mu[2]
+        if hasattr(self, "steady_state_test"):
+            self.steady_state_test.set_parameters(mu)
 
 class ShuVortexTestCaseParam(LinearAcoustic2D):
     def __init__(self, basis_name="shu_vortex_param", pert_coeff=None, is_long=False, pert_type=None, is_smaller=False, x0=0.5, y0=0.5, r0_param=0.1):
@@ -410,7 +458,8 @@ class ShuVortexTestCaseParam(LinearAcoustic2D):
             self.with_perturbation = True
 
             if self.pert_type != "an":
-                self.steady_state_test = type(self)(is_long=True)
+                self.steady_state_test = type(self)(is_long=True, is_smaller=self.is_smaller, \
+                                                    x0=self.x0, y0=self.y0, r0_param=self.r0_param)
 
             x0_p, y0_p = 0.4, 0.43
             if self.is_smaller and self.pert_type != "an":
@@ -443,16 +492,21 @@ class ShuVortexTestCaseParam(LinearAcoustic2D):
     def set_parameters(self, mu):
         self.x0 = mu[0]
         self.y0 = mu[1]
-        self.r0_param = mu[2]   
+        self.r0_param = mu[2]
+        if hasattr(self, "steady_state_test"):
+            self.steady_state_test.set_parameters(mu)
 
 
 class SourceVortexTestCase(LinearAcoustic2D):
-    def __init__(self, basis_name="source_vortex", pert_coeff=None, is_long=False, pert_type=None, is_dirichlet=False):
+    def __init__(self, basis_name="source_vortex", pert_coeff=None, is_long=False, pert_type=None, is_dirichlet=False, is_smaller=False):
         self.is_long = is_long
         self.pert_type = pert_type
         self.is_dirichlet = is_dirichlet
+        self.is_smaller = is_smaller # periodic square, as in SmoothVortexTestCase
+        if is_smaller and (is_dirichlet or pert_type == "opt"):
+            raise ValueError("The periodic source vortex (is_smaller=True) has no Dirichlet conditions")
         self.basis_name = basis_name
-        name = f"{basis_name}_{'long' if is_long else 'short'}" + (f"_{pert_type}_perturbation" if pert_type else "") + (f"_dirichlet" if is_dirichlet else "")
+        name = ("smaller_" if self.is_smaller else "") + f"{basis_name}_{'long' if is_long else 'short'}" + (f"_{pert_type}_perturbation" if pert_type else "") + (f"_dirichlet" if is_dirichlet else "")
 
         T_fin = 100.0 if is_long else (0.35 if pert_type else 1.0)
         super().__init__(name, pert_coeff, T_fin)
@@ -465,6 +519,7 @@ class SourceVortexTestCase(LinearAcoustic2D):
         self.x0_source, self.y0_source = 0.65, 0.39
 
         g = lambda x, y, t=0: gaussian(x - self.x0_source, y - self.y0_source, a=self.scale_source)
+        self.source_time_dependent = False
         self.source = {
             "u": lambda x, y, t=0: 0.0,
             "v": lambda x, y, t=0: 0.0,
@@ -472,10 +527,14 @@ class SourceVortexTestCase(LinearAcoustic2D):
         }
 
     def define_geom(self):
-        self.geometry_name = "square"
+        if self.is_smaller:
+            self.geometry_name = "periodic_square"
+            self.BC = np.array([0, 0, 0, 0], dtype=np.int32)
+        else:
+            self.geometry_name = "square"
+            self.BC = np.array([1, 1, 1, 1 if (self.is_dirichlet or self.pert_type == "opt") else 2], dtype=np.int32)
         self.xL = np.array([0., 0.], dtype=np.float64)
         self.xR = np.array([1., 1.], dtype=np.float64)
-        self.BC = np.array([1, 1, 1, 1 if (self.is_dirichlet or self.pert_type == "opt") else 2], dtype=np.int32)
         self._setup_geometry_folder()
 
     def dirichlet_BC(self):
@@ -496,7 +555,7 @@ class SourceVortexTestCase(LinearAcoustic2D):
             self.with_perturbation = True
             self.base_test = "source_vortex_long"
             if self.pert_type != "an":
-                self.steady_state_test = type(self)(is_long=True)
+                self.steady_state_test = type(self)(is_long=True, is_smaller=self.is_smaller, is_dirichlet=self.is_dirichlet)
 
             x0_p, y0_p = 0.4, 0.43
             delta_p = lambda x, y: self.pert_coeff * pressure_perturbation_function(x, y, x0_p, y0_p)
@@ -515,6 +574,12 @@ class SourceVortexTestCase(LinearAcoustic2D):
             "p": lambda x, y, t: self.ics["p"](x, y)
         }
         return self.exact
+
+    def set_parameters(self, mu):
+        # Source amplitude: the lambdas in IC and source read it at evaluation time
+        self.coefficient_source = mu[0]
+        if hasattr(self, "steady_state_test"):
+            self.steady_state_test.set_parameters(mu)
 
 
 class MovingSourceTestCase(LinearAcoustic2D):
@@ -564,6 +629,10 @@ class MovingSourceTestCase(LinearAcoustic2D):
             "p": lambda x, y, t: self.ics["p"](x - self.background_speed[0] * t, y - self.background_speed[1] * t)
         }
         return self.exact
+
+    def set_parameters(self, mu):
+        # Background speed: the lambdas in IC, source and exact solution read it at evaluation time
+        self.background_speed = np.array(mu, dtype=np.float64)
 
 
 class ObliqueTestCase(LinearAcoustic2D):
@@ -648,13 +717,19 @@ class StommelGyreTestCase(LinearAcoustic2D):
         self.wind_F = 0.1
         self.D_SG = 1.0
 
-        self.coriolis_non_uniform = lambda x, y, t=0: self.cor_f_0 * y + self.cor_phi_0 
+        # c(x, y) = cor_f_0*y + cor_phi_0, affine in the parameters (cor_f_0 is a parameter)
+        self.set_coriolis_non_uniform([(lambda: self.cor_f_0, lambda x, y: y),
+                                       (lambda: self.cor_phi_0, lambda x, y: 1.0)])
+        self.source_time_dependent = False # constant wind forcing
         self.source = {
             "u": lambda x, y, t=0: -self.wind_F * np.cos(np.pi * y / self.b_SG),
             "v": lambda x, y, t=0: 0.0,
             "p": lambda x, y, t=0: 0.0
         }
+        self.derived_parameters()
 
+    def derived_parameters(self):
+        """Constants of the analytic Stommel gyre, from wind_F, cor_f_0, friction and the geometry."""
         self.alpha_SG = self.D_SG * self.cor_f_0 / self.friction
         self.gamma_SG = self.wind_F * np.pi / self.friction / self.b_SG
         discr = np.sqrt(self.alpha_SG**2 / 4.0 + (np.pi / self.b_SG)**2)
@@ -702,6 +777,15 @@ class StommelGyreTestCase(LinearAcoustic2D):
         }
         return self.exact
 
+    def set_parameters(self, mu):
+        # Wind amplitude and slope of the Coriolis coefficient c(x, y) = cor_f_0*y + cor_phi_0:
+        # the lambdas read them at evaluation time, the constants of the analytic solution are recomputed
+        self.wind_F = mu[0]
+        self.cor_f_0 = mu[1]
+        self.derived_parameters()
+        if hasattr(self, "steady_state_test"):
+            self.steady_state_test.set_parameters(mu)
+
 
 class ConstantFlowTestCase(LinearAcoustic2D):
     def __init__(self, name="constant_flow", pert_coeff=None, pert_type=None):
@@ -730,7 +814,7 @@ class ConstantFlowTestCase(LinearAcoustic2D):
         return self.ics
     
 
-
+# GO: Do we need a reorganization for these routines?
 
 def lambda_vortex(r):
     lam = (20.*cos(r))/3. + (27.*cos(r)**2.)/16. + (4.*cos(r)**3)/9.+ cos(r)**4/16. + (20.*r*sin(r))/3. \
