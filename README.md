@@ -117,9 +117,16 @@ Symbols and definitions in 1D, omitting the cell $\mathcal{C}_{ij}$ indexes, usi
 
 ### MOR progress
 [x] MOR for explicit method
-[ ] Computing residuals
+[x] Computing residuals
 [x] Checking if higher CFLs are fine (with explicit up to 5 working)
 [x] Boundary conditions (Dirichlet conditions through a static lifting, explicit DeC only)
-[ ] Decrease the mesh size and get strong reduction and check the error convergence wrt reduced dimension
+[x] Decrease the mesh size and get strong reduction and check the error convergence wrt reduced dimension
 
 [x] Implicit MOR (implicit Euler and implicit DeC, without Dirichlet conditions)
+
+[] Implicit MOR (to be checked, Coriolis (what we did for explicit))
+[] Implicit MOR Dirichlet + lifting (constant in time)
+[] Tests: stommel-gyre, coriolis, mass_source, non-source vortex
+[] Convergence classical implicit DeC order 1,2,3,4,5
+[] ROM simulations (which parameters in various test cases (gravity etc, coriolis coefficient, mass source coefficient))
+[] ROM simulations check convergence wrt FOM solution, check still div-free/at an equilibrium for the FOM after the end of the ROM simulations (only if in the snapshosts we take equilibria solutions).
